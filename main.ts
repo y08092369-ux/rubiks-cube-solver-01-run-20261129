@@ -367,6 +367,41 @@ function buildCombinedPrunTables(): void {
   TWISTSLICE_PRUN = buildCombinedPrun(TWIST_MOVE, 2187, SLICE_MOVE, 495);
 }
 
+// Combined phase-2 pruning tables: corner-permutation with slice-permutation
+// and UD-edge-permutation with slice-permutation. The phase-2 heuristic takes
+// the max over these and the three single-coordinate depths, which prunes far
+// harder than the singles alone (the same trick Kociemba uses in his solver).
+let CPSP_PRUN: Int8Array;
+let EPSP_PRUN: Int8Array;
+
+function buildCombinedPrun10(moveA: Uint16Array, sizeA: number, moveB: Uint16Array, sizeB: number): Int8Array {
+  const total = sizeA * sizeB;
+  const prun = new Int8Array(total).fill(-1);
+  const queue = new Int32Array(total);
+  prun[0] = 0;
+  let head = 0; let tail = 1;
+  queue[0] = 0;
+  while (head < tail) {
+    const s = queue[head++];
+    const a = Math.floor(s / sizeB);
+    const b = s % sizeB;
+    const d = prun[s] + 1;
+    for (let m = 0; m < 10; m++) {
+      const ns = moveA[m * sizeA + a] * sizeB + moveB[m * sizeB + b];
+      if (prun[ns] < 0) {
+        prun[ns] = d;
+        queue[tail++] = ns;
+      }
+    }
+  }
+  return prun;
+}
+
+function buildCombinedPrun2Tables(): void {
+  CPSP_PRUN = buildCombinedPrun10(CP_MOVE, 40320, SP_MOVE, 24);
+  EPSP_PRUN = buildCombinedPrun10(EP_MOVE, 40320, SP_MOVE, 24);
+}
+
 // Phase-1 heuristic: the strongest of the three pairwise depths.
 function h1of(tw: number, fl: number, sl: number): number {
   const a = TWISTFLIP_PRUN[tw * 2048 + fl];
@@ -392,10 +427,16 @@ let solution: number[] | null = null;
 let startCube: Cubies = solvedCubies();
 
 function h2of(cp: number, ep: number, sp: number): number {
-  const a = CP_PRUN[cp];
+  let h = CP_PRUN[cp];
   const b = EP_PRUN[ep];
+  if (b > h) h = b;
   const c = SP_PRUN[sp];
-  return a > b ? (a > c ? a : c) : (b > c ? b : c);
+  if (c > h) h = c;
+  const d = CPSP_PRUN[cp * 24 + sp];
+  if (d > h) h = d;
+  const e = EPSP_PRUN[ep * 24 + sp];
+  if (e > h) h = e;
+  return h;
 }
 
 // Phase-2 depth-first search inside the subgroup: only the 10 subgroup moves.
@@ -492,7 +533,7 @@ function searchForDepth(total: number, budget: number, start: Cubies): { sol: nu
 // Node budgets, counted per cube. The first-solution tries are cheap; the
 // improvement tries get the larger share.
 const FIRST_BUDGET = 1000000;
-const IMPROVE_BUDGET = 10000000;
+const IMPROVE_BUDGET = 80000000;
 const FALLBACK_BUDGET = 200000000;
 
 function solveCube(start: Cubies): number[] {
@@ -522,6 +563,7 @@ const OUTPUT_DIR = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
 buildMoveTables();
 buildPrunTables();
 buildCombinedPrunTables();
+buildCombinedPrun2Tables();
 
 for (const id of readdirSync(INPUT_DIR).sort()) {
   const text = readFileSync(join(INPUT_DIR, id, 'cube.txt'), 'utf8').trim();
